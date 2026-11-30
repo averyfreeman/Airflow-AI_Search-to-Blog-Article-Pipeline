@@ -1,6 +1,8 @@
 x-airflow-common: &airflow-common
   build:
     context: .
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
@@ -22,7 +24,7 @@ x-airflow-common: &airflow-common
     CODEX_RUNTIME: gateway
     CODEX_GATEWAY_URL: http://host.docker.internal:8787
     CODEX_GATEWAY_TOKEN_FILE: /run/secrets/codex_gateway_token
-    CODEX_MODEL: gpt-5.6-luna
+    CODEX_MODEL: gpt-6-luna
     CODEX_REASONING_EFFORT: max
     CODEX_LOCAL_FALLBACK: "true"
     ARTICLE_PIPELINE_ALLOW_SENSITIVE: "false"
@@ -131,7 +133,7 @@ services:
 
 secrets:
   codex_gateway_token:
-    file: ${CODEX_GATEWAY_TOKEN_FILE_HOST:-/Users/avery/.secrets/article-pipeline-codex-gateway-token}
+    file: ${CODEX_GATEWAY_TOKEN_FILE_HOST:-/home/avery/.secrets/article-pipeline-codex-gateway-token}
 
 volumes:
   postgres-db-volume:

@@ -12,8 +12,8 @@ class FakeGatewayProvider:
         return ProviderResult(
             text='{"ok": true}',
             provider="fake",
-            requested_model="gpt-5.6-luna",
-            actual_model="gpt-5.6-luna",
+            requested_model="gpt-6-luna",
+            actual_model="gpt-6-luna",
             reasoning_effort="max",
             run_id="run-test",
             prompt_sha256="prompt",
@@ -37,7 +37,7 @@ def test_gateway_requires_bearer_token_and_returns_provider_metadata() -> None:
             json={"prompt": "safe", "operation": "score"},
         )
         assert response.status_code == 200
-        assert response.json()["requested_model"] == "gpt-5.6-luna"
+        assert response.json()["requested_model"] == "gpt-6-luna"
     finally:
         server.shutdown()
         server.server_close()

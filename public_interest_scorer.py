@@ -47,7 +47,7 @@ REVIEW_THRESHOLD = 0.30
 DIGEST_CHUNK_TOKENS = 20_000
 DEFAULT_LOCAL_BASE_URL = os.environ.get("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11400/v1")
 DEFAULT_CONFIG_PATH = Path(__file__).with_name("opencode.json")
-DEFAULT_KEY_FILE = Path("/Users/avery/.secrets/Macclawd/openrouter-api-key")
+DEFAULT_KEY_FILE = Path.home() / ".secrets" / "Macclawd" / "openrouter-api-key"
 
 SCORE_WEIGHTS = {
     "public_interest_score": 0.30,

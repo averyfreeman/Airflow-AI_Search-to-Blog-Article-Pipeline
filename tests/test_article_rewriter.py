@@ -73,3 +73,38 @@ def test_missing_protected_token_fails_integrity_check() -> None:
     first_token = next(iter(protected))
     with pytest.raises(ValueError, match="omitted"):
         restore_markdown(protected_text.replace(first_token, ""), protected)
+
+
+def test_codex_rewrite_client_uses_gpt_6_luna_and_casual_colloquial_humorous_prompt() -> None:
+    from article_rewriter import CodexRewriteClient
+    from codex_provider import ProviderResult
+
+    captured: list[str] = []
+
+    class FakeProvider:
+        model = "gpt-6-luna"
+
+        def complete(self, prompt: str, **kwargs):
+            captured.append(prompt)
+            return ProviderResult(
+                text="Rewritten casual section.",
+                provider="codex-app-server",
+                requested_model="gpt-6-luna",
+                actual_model="gpt-6-luna",
+                reasoning_effort="max",
+                run_id="r1",
+                prompt_sha256="p",
+                output_sha256="o",
+            )
+
+    client = CodexRewriteClient(provider=FakeProvider())
+    assert client.model == "gpt-6-luna"
+    out = client.rewrite("Source text", {"topic": "Test"}, index=1, total=1)
+    assert out == "Rewritten casual section."
+    assert len(captured) == 1
+    prompt_lower = captured[0].lower()
+    assert "casual" in prompt_lower
+    assert "colloquial" in prompt_lower
+    assert "humor" in prompt_lower
+    assert "as human as possible" in prompt_lower
+

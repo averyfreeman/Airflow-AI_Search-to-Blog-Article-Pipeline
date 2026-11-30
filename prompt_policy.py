@@ -12,10 +12,11 @@ import json
 from typing import Any
 
 
-MODEL_ID = "gpt-5.6-luna"
+MODEL_ID = "gpt-6-luna"
 REASONING_EFFORT = "max"
-WRITING_TONE = "distinctly human-sounding educational professional in a casual setting"
+WRITING_TONE = "casual, very colloquial, frequently humorous, and as human as possible"
 TONE_INSTRUCTION = f'Tone: "{WRITING_TONE}".'
+
 
 
 def with_tone(prompt: str) -> str:
