@@ -71,7 +71,7 @@ def update_article(text: str, category_label: str, provenance: list[str]) -> str
 def migrate(source_dir: Path, *, dry_run: bool, manifest_path: Path) -> dict[str, object]:
     files = sorted(
         path for path in source_dir.rglob("*.md")
-        if "_article_pipeline" not in path.parts and path.name != "article_surgeon_progress_tree.md"
+        if "_article_pipeline" not in path.parts and path.name not in {"article_surgeon_progress_tree.md", "README.md"}
     )
     rows: list[dict[str, object]] = []
     planned: dict[Path, Path] = {}

@@ -38,18 +38,16 @@ def test_fallback_records_requested_model_and_reason() -> None:
 
 
 def test_codex_provider_builds_daemon_proxy_config_when_socket_exists(tmp_path: Path) -> None:
+    import sys
+
     sock = tmp_path / "app-server-control.sock"
     sock.write_text("", encoding="utf-8")
     provider = CodexProvider(codex_bin="/usr/bin/codex", daemon_socket=sock, use_daemon=True)
     config = provider._build_codex_config()
     assert config is not None
-    assert config.launch_args_override == (
-        "/usr/bin/codex",
-        "app-server",
-        "proxy",
-        "--sock",
-        str(sock),
-    )
+    assert config.launch_args_override[0] == sys.executable
+    assert config.launch_args_override[1].endswith("codex_provider.py")
+    assert config.launch_args_override[2:] == ("--daemon-ws-bridge", str(sock))
 
 
 def test_codex_provider_falls_back_to_stdio_when_socket_missing(tmp_path: Path) -> None:

@@ -52,7 +52,7 @@ def validate_file(path: Path, source_dir: Path) -> list[str]:
 def validate_tree(source_dir: Path) -> dict[str, object]:
     files = sorted(
         path for path in source_dir.rglob("*.md")
-        if "_article_pipeline" not in path.parts and path.name != "article_surgeon_progress_tree.md"
+        if "_article_pipeline" not in path.parts and path.name not in {"article_surgeon_progress_tree.md", "README.md"}
     )
     errors: list[str] = []
     counts: Counter[str] = Counter()

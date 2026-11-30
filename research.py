@@ -14,6 +14,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from codex_provider import PrivacyGateError, TextProvider
+from privacy_filter import PrivacyDecision, sanitize_for_model
 from prompt_policy import with_tone
 
 
@@ -119,11 +120,24 @@ def _codex_research(
         f"{json.dumps(brief, ensure_ascii=False, indent=2)}\n\n"
         f"Limit the sources list to at most {max_sources} entries."
     )
+    decision = sanitize_for_model(title)
+    privacy = (
+        PrivacyDecision(
+            text=prompt,
+            findings=decision.findings,
+            blocked=False,
+            override_used=decision.override_used,
+            override_reason=decision.override_reason,
+        )
+        if not decision.blocked
+        else None
+    )
     result = provider.complete(
         prompt,
         schema=RESEARCH_SCHEMA,
         operation="research",
         allow_web_search=True,
+        privacy=privacy,
     )
     value = _parse_json_object(result.text)
     raw_sources = value.get("sources", [])

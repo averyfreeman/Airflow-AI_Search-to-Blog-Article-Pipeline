@@ -9,10 +9,15 @@ server is used and the fallback reason is retained in the result metadata.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import json
 import os
 import shutil
+import socket
+import struct
+import sys
+import threading
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -93,10 +98,10 @@ def _extract_citations(result: Any) -> tuple[dict[str, str], ...]:
     found: list[dict[str, str]] = []
     seen: set[str] = set()
     for item in items:
-        raw = item.model_dump() if hasattr(item, "model_dump") else item
+        raw = item.model_dump(mode="json") if hasattr(item, "model_dump") else item
         if not isinstance(raw, dict):
             continue
-        blob = json.dumps(raw, ensure_ascii=False)
+        blob = json.dumps(raw, ensure_ascii=False, default=str)
         for token in blob.split('"'):
             if token.startswith(("https://", "http://")) and token not in seen:
                 seen.add(token)
@@ -114,6 +119,111 @@ def resolve_daemon_socket(explicit: Path | None = None) -> Path | None:
     env_sock = os.environ.get("CODEX_APP_SERVER_SOCKET", "").strip()
     candidate = Path(env_sock) if env_sock else DEFAULT_DAEMON_SOCKET
     return candidate if candidate.exists() else None
+
+
+def _ws_send_frame(sock: socket.socket, opcode: int, payload: bytes, lock: threading.Lock) -> None:
+    mask = os.urandom(4)
+    length = len(payload)
+    if length < 126:
+        header = struct.pack("!BB", 0x80 | opcode, 0x80 | length)
+    elif length < 65536:
+        header = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, length)
+    else:
+        header = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, length)
+    masked = bytes(b ^ mask[idx & 3] for idx, b in enumerate(payload))
+    with lock:
+        sock.sendall(header + mask + masked)
+
+
+def _ws_recv_exact(sock: socket.socket, size: int, buf: bytearray) -> bytes:
+    while len(buf) < size:
+        chunk = sock.recv(max(65536, size - len(buf)))
+        if not chunk:
+            raise EOFError("Daemon WebSocket closed")
+        buf.extend(chunk)
+    out = bytes(buf[:size])
+    del buf[:size]
+    return out
+
+
+def run_daemon_ws_bridge(sock_path: Path) -> int:
+    """Bridge stdio newline-delimited JSON-RPC to the Codex daemon's AF_UNIX WebSocket."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(sock_path))
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        request = (
+            "GET / HTTP/1.1\r\n"
+            "Host: localhost\r\n"
+            "Connection: Upgrade\r\n"
+            "Upgrade: websocket\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(request)
+        buf = bytearray()
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("Codex daemon closed socket during WebSocket handshake")
+            buf.extend(chunk)
+        sep = buf.index(b"\r\n\r\n")
+        status_line = bytes(buf[:sep]).decode("latin1", errors="replace").splitlines()[0]
+        if "101" not in status_line:
+            raise RuntimeError(f"Unexpected WebSocket handshake response: {status_line}")
+        del buf[: sep + 4]
+
+        write_lock = threading.Lock()
+        stop_event = threading.Event()
+
+        def _stdin_to_ws() -> None:
+            try:
+                for line in sys.stdin:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    _ws_send_frame(sock, 0x1, stripped.encode("utf-8"), write_lock)
+            except Exception:
+                pass
+            finally:
+                stop_event.set()
+                try:
+                    _ws_send_frame(sock, 0x8, b"", write_lock)
+                except Exception:
+                    pass
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except Exception:
+                    pass
+
+        writer = threading.Thread(target=_stdin_to_ws, daemon=True)
+        writer.start()
+
+        try:
+            while not stop_event.is_set():
+                hdr = _ws_recv_exact(sock, 2, buf)
+                opcode = hdr[0] & 0x0F
+                masked = bool(hdr[1] & 0x80)
+                length = hdr[1] & 0x7F
+                if length == 126:
+                    length = struct.unpack("!H", _ws_recv_exact(sock, 2, buf))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", _ws_recv_exact(sock, 8, buf))[0]
+                mask_key = _ws_recv_exact(sock, 4, buf) if masked else b""
+                payload = _ws_recv_exact(sock, length, buf)
+                if masked:
+                    payload = bytes(b ^ mask_key[idx & 3] for idx, b in enumerate(payload))
+                if opcode == 0x1:  # text frame
+                    text = payload.decode("utf-8", errors="replace").strip()
+                    if text:
+                        sys.stdout.write(text + "\n")
+                        sys.stdout.flush()
+                elif opcode == 0x9:  # ping -> pong
+                    _ws_send_frame(sock, 0xA, payload, write_lock)
+                elif opcode == 0x8:  # close
+                    break
+        except EOFError:
+            pass
+    return 0
 
 
 class CodexProvider:
@@ -154,10 +264,14 @@ class CodexProvider:
         if self.use_daemon:
             sock = resolve_daemon_socket(self.daemon_socket)
             if sock is not None:
-                binary = self._resolve_binary()
                 return CodexConfig(
                     codex_bin=self.codex_bin,
-                    launch_args_override=(binary, "app-server", "proxy", "--sock", str(sock)),
+                    launch_args_override=(
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "--daemon-ws-bridge",
+                        str(sock),
+                    ),
                 )
         return CodexConfig(codex_bin=self.codex_bin) if self.codex_bin else None
 
@@ -182,7 +296,9 @@ class CodexProvider:
         config = self._build_codex_config()
         try:
             with Codex(config=config) as codex:
-                thread_config = {"web_search": "live"} if allow_web_search else None
+                thread_config: dict[str, Any] = {"mcp_servers": {}}
+                if allow_web_search:
+                    thread_config["web_search"] = "live"
                 thread = codex.thread_start(
                     model=self.model,
                     ephemeral=True,
@@ -381,3 +497,9 @@ def runtime_provider_from_environment() -> ResilientProvider:
             model=os.environ.get("LOCAL_LLM_MODEL"),
         )
     return ResilientProvider(primary, fallback)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--daemon-ws-bridge":
+        raise SystemExit(run_daemon_ws_bridge(Path(sys.argv[2])))
+    raise SystemExit("Usage: python codex_provider.py --daemon-ws-bridge <socket_path>")

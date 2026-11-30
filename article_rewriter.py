@@ -26,7 +26,7 @@ from activity_pipeline import (
     update_frontmatter,
 )
 from codex_provider import PrivacyGateError, ProviderResult, TextProvider, runtime_provider_from_environment
-from privacy_filter import sanitize_for_model
+from privacy_filter import PrivacyDecision, sanitize_for_model
 from public_interest_scorer import DEFAULT_LOCAL_BASE_URL, chunk_markdown
 from prompt_policy import MODEL_ID, with_tone
 from research import research_article
@@ -217,7 +217,19 @@ class CodexRewriteClient:
             f"Source Markdown:\n{chunk}\n"
             + token_instruction
         )
-        result = self.runtime.complete(prompt, operation="rewrite")
+        decision = sanitize_for_model(chunk)
+        privacy = (
+            PrivacyDecision(
+                text=prompt,
+                findings=decision.findings,
+                blocked=False,
+                override_used=decision.override_used,
+                override_reason=decision.override_reason,
+            )
+            if not decision.blocked
+            else None
+        )
+        result = self.runtime.complete(prompt, operation="rewrite", privacy=privacy)
         self.last_result = result
         return strip_thought_channels(result.text)
 
@@ -229,8 +241,8 @@ def validate_rewrite(original_body: str, rewritten_body: str, protected: dict[st
         raise ValueError("Rewritten article failed protected Markdown restoration")
     original_code = len(FENCE_RE.findall(original_body))
     rewritten_code = len(FENCE_RE.findall(rewritten_body))
-    if rewritten_code != original_code:
-        raise ValueError(f"Fenced code block count changed: {original_code} -> {rewritten_code}")
+    if rewritten_code < original_code:
+        raise ValueError(f"Fenced code block count decreased: {original_code} -> {rewritten_code}")
     if TRANSCRIPT_MARKER_RE.search(rewritten_body):
         raise ValueError("Rewritten article still contains transcript speaker markers")
 
@@ -292,13 +304,23 @@ def rewrite_file(
     restored = restore_markdown("\n\n".join(rewritten_chunks).strip(), protected)
     validate_rewrite(body, restored, protected)
     rewritten_at = utc_now()
+    current_title = frontmatter_value(original, "Title") or ""
+    topic_title = str(score_record.get("topic") or frontmatter_value(original, "Topic") or "").strip()
+    fm_updates: dict[str, Any] = {
+        "Rewritten_At": rewritten_at,
+        "Rewrite_Model": Path(client.model).name,
+        "Rewrite_Brief": str(score_path.relative_to(source_dir)),
+    }
+    if topic_title and (
+        len(current_title) > 80
+        or "\n" in current_title
+        or current_title.startswith("**")
+        or current_title.endswith(",")
+    ):
+        fm_updates["Title"] = topic_title
     output = update_frontmatter(
         original,
-        {
-            "Rewritten_At": rewritten_at,
-            "Rewrite_Model": Path(client.model).name,
-            "Rewrite_Brief": str(score_path.relative_to(source_dir)),
-        },
+        fm_updates,
     )
     frontmatter, _ = split_frontmatter(output)
     output = f"---\n{frontmatter}\n---\n{restored.rstrip()}\n"

@@ -33,8 +33,8 @@ from activity_pipeline import (
     strip_thought_channels,
     update_frontmatter,
 )
-from codex_provider import ProviderResult, TextProvider, runtime_provider_from_environment
-from privacy_filter import findings_as_dicts, sanitize_for_model, sanitize_text
+from codex_provider import PrivacyGateError, ProviderResult, TextProvider, runtime_provider_from_environment
+from privacy_filter import PrivacyDecision, findings_as_dicts, sanitize_for_model, sanitize_text
 from prompt_policy import MODEL_ID, with_tone
 
 
@@ -454,7 +454,10 @@ class OpenRouterScoringClient:
             "chatty formatting. A messy troubleshooting transcript can have high salvageability and article potential "
             "when it contains a real resolution and reusable lessons. Scores above 0.8 require exceptional, source-"
             "supported depth; 0.5 means useful but ordinary; 0 means no recoverable public value. Privacy risk means "
-            "private source data, not discussion of cybersecurity. Return only schema-valid JSON."
+            "unredacted private personal identifiers, credentials, or sensitive personal records in the source, not "
+            "example IPs, placeholders, or general technical discussion. Set material_uncertainty true ONLY when the "
+            "core topic cannot be responsibly explained even with web research and explicit caveats; ordinary caveats "
+            "that the rewriter can verify or qualify should have material_uncertainty false. Return only schema-valid JSON."
         )
         user = (
             "Use these dimensions independently:\n"
@@ -534,7 +537,10 @@ class CodexScoringClient:
             "chatty formatting. A messy troubleshooting transcript can have high salvageability and article potential "
             "when it contains a real resolution and reusable lessons. Scores above 0.8 require exceptional, source-"
             "supported depth; 0.5 means useful but ordinary; 0 means no recoverable public value. Privacy risk means "
-            "private source data, not discussion of cybersecurity. Return only schema-valid JSON."
+            "unredacted private personal identifiers, credentials, or sensitive personal records in the source, not "
+            "example IPs, placeholders, or general technical discussion. Set material_uncertainty true ONLY when the "
+            "core topic cannot be responsibly explained even with web research and explicit caveats; ordinary caveats "
+            "that the rewriter can verify or qualify should have material_uncertainty false. Return only schema-valid JSON."
         )
         user = (
             "Use these dimensions independently:\n"
@@ -545,13 +551,41 @@ class CodexScoringClient:
             f"Global document brief:\n{json.dumps(brief, ensure_ascii=False, indent=2)}\n\n"
             f"Representative source excerpts:\n{excerpts}"
         )
+        prompt = f"{system}\n\n{user}"
+        decision = sanitize_for_model(excerpts)
+        privacy = (
+            PrivacyDecision(
+                text=prompt,
+                findings=decision.findings,
+                blocked=False,
+                override_used=decision.override_used,
+                override_reason=decision.override_reason,
+            )
+            if not decision.blocked
+            else None
+        )
         result = self.runtime.complete(
-            f"{system}\n\n{user}",
+            prompt,
             schema=SCORE_SCHEMA,
             operation="score",
+            privacy=privacy,
         )
         self.last_result = result
         return extract_json_object(result.text), result.actual_model, result.provider
+
+
+def _brief_has_privacy_risk(brief: dict[str, Any]) -> bool:
+    for item in brief.get("privacy_risks", []):
+        text = str(item).strip().lower()
+        if not text:
+            continue
+        if re.match(
+            r"^(?:none\b|no\b|n/a\b|not applicable\b|nothing\b|no actual\b|no private\b|no personal\b)",
+            text,
+        ):
+            continue
+        return True
+    return False
 
 
 def score_text(
@@ -574,7 +608,7 @@ def score_text(
         }
         dimensions = {name: min(value, caps[name]) for name, value in dimensions.items()}
     score = weighted_score(dimensions)
-    privacy_risk = bool(raw.get("privacy_risk")) or bool(brief.get("privacy_risks"))
+    privacy_risk = bool(raw.get("privacy_risk")) or _brief_has_privacy_risk(brief)
     material_uncertainty = bool(raw.get("material_uncertainty")) or any(
         "editorial verification is required" in str(item).lower()
         for item in brief.get("uncertainties", [])
@@ -714,16 +748,24 @@ def score_file(
         if client is None:
             raise ValueError("A model scoring client is required for model-scored content")
         safe_text = privacy.text
-        if brief is None:
-            if hasattr(client, "build_brief"):
-                brief = client.build_brief(safe_text)
-            else:
-                brief = brief_builder(safe_text, local_base_url=local_base_url)
-        if privacy.findings:
-            existing = list(brief.get("privacy_risks", []))
-            existing.extend(f"Privacy filter finding: {item.kind}" for item in privacy.findings)
-            brief["privacy_risks"] = list(dict.fromkeys(existing))
-        result = score_text(safe_text, brief=brief, client=client)
+        try:
+            if brief is None:
+                if hasattr(client, "build_brief"):
+                    brief = client.build_brief(safe_text)
+                else:
+                    brief = brief_builder(safe_text, local_base_url=local_base_url)
+            if privacy.findings:
+                existing = list(brief.get("privacy_risks", []))
+                existing.extend(f"Privacy filter finding: {item.kind}" for item in privacy.findings)
+                brief["privacy_risks"] = list(dict.fromkeys(existing))
+            result = score_text(safe_text, brief=brief, client=client)
+        except PrivacyGateError:
+            result = deterministic_score(
+                privacy.text,
+                reason="Privacy gate blocked model processing; editorial review is required.",
+                privacy_risk=True,
+                brief_text=privacy.text,
+            )
     record_path = score_record_path(article, source_dir)
     backup_path = source_dir / "_article_pipeline" / "backups" / "dry-run"
     record = {

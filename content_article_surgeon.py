@@ -1072,7 +1072,7 @@ def parse_args(argv: list[str]) -> PipelineConfig:
     FILE_SEMAPHORE = asyncio.Semaphore(max(1, ns.file_concurrency))
 
     return PipelineConfig(
-        source_dir=ns.source,
+        source_dir=ns.source.resolve(),
         articles=tuple(ns.article) if ns.article else None,
         dry_run=ns.dry_run,
         recursive=not ns.no_recursive,

@@ -20,6 +20,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.append(str(PROJECT_ROOT))
 INBOX = Path(os.environ.get("TAKEOUT_INBOX", str(PROJECT_ROOT / "inbox")))
 TAKEOUT_SOURCE = Path(os.environ.get("TAKEOUT_SOURCE", str(PROJECT_ROOT / "data")))
+TAKEOUT_ARCHIVE_SOURCE = Path(
+    os.environ.get("TAKEOUT_ARCHIVE_SOURCE", str(PROJECT_ROOT.parent / "ai-search-articles-archives"))
+)
 RUNS = Path(os.environ.get("ARTICLE_PIPELINE_RUNS", str(PROJECT_ROOT / "staging")))
 PUBLISHED = Path(os.environ.get("ARTICLE_PUBLISH_DIR", str(PROJECT_ROOT / "articles")))
 LOCAL_BASE_URL = os.environ.get("LOCAL_LLM_BASE_URL", "http://host.docker.internal:11400/v1")
@@ -122,23 +125,32 @@ def google_takeout_articles() -> None:
 
     @task
     def stage_takeout() -> str:
-        from takeout_intake import copy_takeout_tree
+        from takeout_intake import copy_takeout_tree, unarchive_takeout_archives
 
         INBOX.mkdir(parents=True, exist_ok=True)
         auto_copy = os.environ.get("TAKEOUT_AUTO_COPY", "false").lower() in {"1", "true", "yes"}
-        if auto_copy and TAKEOUT_SOURCE.exists() and TAKEOUT_SOURCE.resolve() != INBOX.resolve():
-            copy_takeout_tree(TAKEOUT_SOURCE, INBOX, dry_run=DRY_RUN)
+        if auto_copy:
+            if TAKEOUT_ARCHIVE_SOURCE.exists():
+                unarchive_takeout_archives(TAKEOUT_ARCHIVE_SOURCE, TAKEOUT_SOURCE, dry_run=DRY_RUN)
+            if TAKEOUT_SOURCE.exists() and TAKEOUT_SOURCE.resolve() != INBOX.resolve():
+                copy_takeout_tree(TAKEOUT_SOURCE, INBOX, dry_run=DRY_RUN)
         return str(INBOX)
 
     @task
     def discover_inputs(inbox_root: str) -> list[str]:
         from activity_pipeline import discover_activity_jsons, discover_archives
+        from takeout_adapters import discover_notebooklm_sources, discover_workspace_conversations
 
         inbox = Path(inbox_root)
         archives = discover_archives(inbox)
         if archives:
             return [str(path) for path in archives]
-        return [str(inbox)] if discover_activity_jsons(inbox) else []
+        has_sources = bool(
+            discover_activity_jsons(inbox)
+            or discover_workspace_conversations(inbox)
+            or discover_notebooklm_sources(inbox)
+        )
+        return [str(inbox)] if has_sources else []
 
     @task
     def validate_and_safely_extract(input_path: str, run_root: str) -> dict[str, str]:
