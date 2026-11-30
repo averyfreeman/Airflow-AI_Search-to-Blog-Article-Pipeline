@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -103,8 +104,20 @@ def _extract_citations(result: Any) -> tuple[dict[str, str], ...]:
     return tuple(found)
 
 
+DEFAULT_DAEMON_SOCKET = Path.home() / ".codex" / "app-server-control" / "app-server-control.sock"
+
+
+def resolve_daemon_socket(explicit: Path | None = None) -> Path | None:
+    """Return the active Codex app-server daemon socket path if it exists on the host."""
+    if explicit is not None:
+        return explicit if explicit.exists() else None
+    env_sock = os.environ.get("CODEX_APP_SERVER_SOCKET", "").strip()
+    candidate = Path(env_sock) if env_sock else DEFAULT_DAEMON_SOCKET
+    return candidate if candidate.exists() else None
+
+
 class CodexProvider:
-    """Run one isolated, read-only Codex SDK turn per request."""
+    """Run one isolated, read-only Codex SDK turn per request, preferring the host app-server daemon."""
 
     provider_name = "codex-app-server"
 
@@ -114,10 +127,39 @@ class CodexProvider:
         model: str = MODEL_ID,
         reasoning_effort: str = REASONING_EFFORT,
         codex_bin: str | None = None,
+        daemon_socket: Path | None = None,
+        use_daemon: bool | None = None,
     ) -> None:
         self.model = model
         self.reasoning_effort = reasoning_effort
         self.codex_bin = codex_bin
+        self.daemon_socket = daemon_socket
+        if use_daemon is None:
+            use_daemon = os.environ.get("CODEX_USE_DAEMON", "true").lower() in {"1", "true", "yes"}
+        self.use_daemon = use_daemon
+
+    def _resolve_binary(self) -> str:
+        if self.codex_bin:
+            return self.codex_bin
+        try:
+            from codex_cli_bin import bundled_codex_path
+
+            return str(bundled_codex_path())
+        except Exception:
+            return shutil.which("codex") or "codex"
+
+    def _build_codex_config(self) -> Any:
+        from openai_codex import CodexConfig
+
+        if self.use_daemon:
+            sock = resolve_daemon_socket(self.daemon_socket)
+            if sock is not None:
+                binary = self._resolve_binary()
+                return CodexConfig(
+                    codex_bin=self.codex_bin,
+                    launch_args_override=(binary, "app-server", "proxy", "--sock", str(sock)),
+                )
+        return CodexConfig(codex_bin=self.codex_bin) if self.codex_bin else None
 
     def complete(
         self,
@@ -133,11 +175,11 @@ class CodexProvider:
             raise PrivacyGateError("Model input was blocked by the privacy gate")
         safe_prompt = decision.text
         try:
-            from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox
+            from openai_codex import ApprovalMode, Codex, Sandbox
         except ImportError as exc:
             raise ProviderUnavailable("Install openai-codex to use the Codex provider") from exc
 
-        config = CodexConfig(codex_bin=self.codex_bin) if self.codex_bin else None
+        config = self._build_codex_config()
         try:
             with Codex(config=config) as codex:
                 thread_config = {"web_search": "live"} if allow_web_search else None
