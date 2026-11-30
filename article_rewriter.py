@@ -35,7 +35,7 @@ from research import research_article
 FENCE_RE = re.compile(r"(^```.*?$.*?^```\s*$|^~~~.*?$.*?^~~~\s*$)", re.M | re.S)
 LINK_RE = re.compile(r"\[([^\]]+)]\(([^)]+)\)")
 TRANSCRIPT_MARKER_RE = re.compile(
-    r"^\s*(?:your prompt|search(?:'s)? response|assistant(?: response)?|user)\s*:\s*$",
+    r"^\s*(?:\*\*|__)?(?:your prompt|search(?:'s)? response|assistant(?: response)?|gemini|user)(?:\*\*|__)?\s*:\s*$",
     re.I | re.M,
 )
 DEFAULT_MAX_INPUT_TOKENS = 40_000

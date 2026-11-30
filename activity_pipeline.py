@@ -33,7 +33,7 @@ from prompt_policy import with_tone
 from taxonomy import classify
 
 
-SourceProduct = Literal["ai_mode", "gemini_apps"]
+SourceProduct = Literal["ai_mode", "gemini_apps", "gemini_workspace", "notebooklm"]
 ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz")
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 DEFAULT_LOCAL_BASE_URL = os.environ.get("LOCAL_LLM_BASE_URL", "http://127.0.0.1:11400/v1")
@@ -573,8 +573,6 @@ def process_input(
     else:
         root = input_path
     json_paths = discover_activity_jsons(root)
-    if not json_paths:
-        raise ValueError(f"No MyActivity.json files found under {root}")
     outputs: list[Path] = []
     for json_path in json_paths:
         try:
@@ -590,6 +588,34 @@ def process_input(
         except ValueError as exc:
             if "Could not infer" not in str(exc):
                 raise
+
+    from takeout_adapters import iter_notebooklm_records, iter_workspace_records
+
+    for record in [*iter_workspace_records(root), *iter_notebooklm_records(root)]:
+        target = output_path(record, output_dir)
+        rendered = render_markdown(
+            record,
+            source_json=Path(record.source_path),
+            describe_images=describe_images,
+            local_base_url=local_base_url,
+        )
+        if not dry_run:
+            if not target.exists() or target.read_text(encoding="utf-8") != rendered:
+                atomic_write(target, rendered)
+            append_manifest(
+                output_dir,
+                {
+                    "event": "record_rendered",
+                    "source_record_id": record.source_record_id,
+                    "source_product": record.source_product,
+                    "output": str(target),
+                    "content_hash": record.content_hash,
+                },
+            )
+        outputs.append(target)
+
+    if not json_paths and not outputs:
+        raise ValueError(f"No MyActivity.json, Gemini in Workspace, or NotebookLM records found under {root}")
     return sorted(set(outputs))
 
 

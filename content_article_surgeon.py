@@ -81,28 +81,36 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 SETEXT_TITLE_RE = re.compile(r"^(.+?)\n(=+|-+)\s*$", re.M)
 
 CONVERSATION_MARKER_ONLY_RE = re.compile(
-    r"^\s*(?:"
+    r"^\s*(?:\*\*|__)?(?:"
     r"your\s+prompt|"
     r"prompt|"
     r"user\s*prompt|"
     r"user|"
+    r"gemini|"
     r"assistant|"
     r"assistant\s+response|"
     r"chatgpt|"
     r"search(?:'s)?\s+response|"
     r"model\s+response|"
     r"response"
-    r")\s*:\s*$",
+    r")(?:\*\*|__)?\s*:\s*$",
     re.I,
 )
 
 CONVERSATION_MARKER_PREFIX_RE = re.compile(
-    r"^\s*(?:"
+    r"^\s*(?:\*\*|__)?(?:"
     r"your\s+prompt|"
     r"user\s+prompt|"
+    r"user|"
+    r"gemini|"
     r"assistant\s+response|"
     r"search(?:'s)?\s+response"
-    r")\s*:\s*",
+    r")(?:\*\*|__)?\s*:\s*",
+    re.I,
+)
+
+TIMESTAMP_MARKER_LINE_RE = re.compile(
+    r"^\s*(?:\*\*|__)?timestamp(?:\*\*|__)?\s*:\s*\d{4}-\d{2}-\d{2}\b.*$",
     re.I,
 )
 
@@ -436,6 +444,9 @@ def deterministic_conversation_cleanup(text: str) -> tuple[str, int]:
             continue
 
         stripped_numbered = LINE_NUMBER_PREFIX_RE.sub("", raw)
+        if TIMESTAMP_MARKER_LINE_RE.match(stripped_numbered):
+            removed += 1
+            continue
         if CONVERSATION_MARKER_ONLY_RE.match(stripped_numbered):
             removed += 1
             continue
