@@ -64,5 +64,3 @@ def test_resolve_daemon_socket_respects_env(monkeypatch, tmp_path: Path) -> None
     sock.write_text("", encoding="utf-8")
     monkeypatch.setenv("CODEX_APP_SERVER_SOCKET", str(sock))
     assert resolve_daemon_socket() == sock
-
-

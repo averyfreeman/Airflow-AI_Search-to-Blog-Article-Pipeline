@@ -14,4 +14,3 @@ def test_validation_requires_exactly_one_category(tmp_path: Path) -> None:
     )
     report = validate_tree(tmp_path)
     assert any("exactly one Category" in error for error in report["errors"])
-

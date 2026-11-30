@@ -107,4 +107,3 @@ def test_codex_rewrite_client_uses_gpt_6_luna_and_casual_colloquial_humorous_pro
     assert "colloquial" in prompt_lower
     assert "humor" in prompt_lower
     assert "as human as possible" in prompt_lower
-

@@ -1,10 +1,10 @@
 # Design: Host Daemon Codex Runtime, Multi-Format Takeout Adapters & Casual/Humorous Article Pipeline
 
-**Date:** 2026-11-15  
+**Date:** 2026-11-15
 **Target Repositories:**
-- `/home/avery/build/my-repos/AI_Search_site/Airflow-pipeline-for-ai-search`
-- `/home/avery/build/my-repos/AI_Search_site/mdx-articles`
-- `/home/avery/build/my-repos/AI_Search_site/ai-search-articles-archives`
+- `../Airflow-pipeline-for-ai-search`
+- `../mdx-articles`
+- `../ai-search-articles-archives`
 
 ---
 

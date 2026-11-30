@@ -64,5 +64,3 @@ def test_unarchive_takeout_archives_extracts_multipart_tgz_into_dated_dir(tmp_pa
     # Second run is idempotent ("unchanged")
     rerun = unarchive_takeout_archives(archives_dir, data_dir, dry_run=False)
     assert all(item["action"] == "unchanged" for item in rerun)
-
-

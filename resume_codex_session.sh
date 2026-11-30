@@ -1,1 +1,1 @@
-codex resume 019fd908-52ed-7932-8250-96fe59fcc49c
+codex resume "${CODEX_SESSION_ID:?Set CODEX_SESSION_ID to resume a session}"
