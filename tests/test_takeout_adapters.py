@@ -129,9 +129,12 @@ def test_surgeon_and_rewriter_strip_notebooklm_and_workspace_markers(tmp_path: P
 
 
 def test_process_input_renders_workspace_and_notebooklm_alongside_myactivity(tmp_path: Path) -> None:
+    from takeout_adapters import discover_notebooklm_sources, discover_workspace_conversations
+
     ws_dir = tmp_path / "Takeout" / "Gemini in Workspace" / "Conversation History"
     ws_dir.mkdir(parents=True)
-    (ws_dir / "conversation_999.txt").write_text(
+    conv_file = ws_dir / "conversation_999.txt"
+    conv_file.write_text(
         json.dumps(
             {
                 "title": "K3s networking debug",
@@ -144,6 +147,8 @@ def test_process_input_renders_workspace_and_notebooklm_alongside_myactivity(tmp
         ),
         encoding="utf-8",
     )
+    assert discover_workspace_conversations(tmp_path / "Takeout") == [conv_file]
+    assert discover_notebooklm_sources(tmp_path / "Takeout") == []
     out_dir = tmp_path / "out"
     outputs = process_input(tmp_path / "Takeout", out_dir)
     assert len(outputs) == 1

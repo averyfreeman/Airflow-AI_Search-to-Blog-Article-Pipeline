@@ -71,18 +71,24 @@ def _extract_workspace_turn_text(turn: dict[str, Any]) -> tuple[list[str], list[
     return prose, attachments
 
 
+def discover_workspace_conversations(root: Path) -> list[Path]:
+    """Return sorted Gemini in Workspace conversation_*.txt files under root."""
+    if not root.exists():
+        return []
+    if root.is_file():
+        return [root] if root.name.startswith("conversation_") and root.suffix == ".txt" else []
+    return sorted(
+        path
+        for path in root.rglob("conversation_*.txt")
+        if path.is_file() and "gemini in workspace" in " ".join(p.lower() for p in path.parts)
+    )
+
+
 def iter_workspace_records(root: Path) -> Iterator[ActivityRecord]:
     """Yield ActivityRecord instances from Gemini in Workspace Conversation History files."""
     from activity_pipeline import ActivityRecord, canonical_json, normalize_timestamp, sha256_bytes
 
-    if root.is_file():
-        candidates = [root] if root.name.startswith("conversation_") and root.suffix == ".txt" else []
-    else:
-        candidates = sorted(
-            path
-            for path in root.rglob("conversation_*.txt")
-            if path.is_file() and "gemini in workspace" in " ".join(p.lower() for p in path.parts)
-        )
+    candidates = discover_workspace_conversations(root)
 
     for path in candidates:
         try:
@@ -173,6 +179,21 @@ def _sibling_html_for_metadata(meta_path: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def discover_notebooklm_sources(root: Path) -> list[Path]:
+    """Return sorted NotebookLM '* metadata.json' files under root."""
+    if not root.exists():
+        return []
+    if root.is_file():
+        return [root] if root.name.endswith(" metadata.json") else []
+    return sorted(
+        path
+        for path in root.rglob("* metadata.json")
+        if path.is_file()
+        and "notebooklm" in " ".join(p.lower() for p in path.parts)
+        and "Sources" in path.parts
+    )
+
+
 def iter_notebooklm_records(root: Path) -> Iterator[ActivityRecord]:
     """Yield ActivityRecord instances from NotebookLM Sources with chat or markdown content."""
     from activity_pipeline import (
@@ -183,16 +204,7 @@ def iter_notebooklm_records(root: Path) -> Iterator[ActivityRecord]:
         sha256_bytes,
     )
 
-    if root.is_file():
-        meta_files = [root] if root.name.endswith(" metadata.json") else []
-    else:
-        meta_files = sorted(
-            path
-            for path in root.rglob("* metadata.json")
-            if path.is_file()
-            and "notebooklm" in " ".join(p.lower() for p in path.parts)
-            and "Sources" in path.parts
-        )
+    meta_files = discover_notebooklm_sources(root)
 
     for meta_path in meta_files:
         try:

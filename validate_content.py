@@ -44,7 +44,10 @@ def validate_file(path: Path, source_dir: Path) -> list[str]:
     if len(text[match.end():].strip()) < 100:
         errors.append(f"{path}: article body is critically short")
     body_without_code = FENCE_RE.sub("", text[match.end():])
-    if re.search(r"(?im)^\s*(?:your prompt|search(?:'s)? response|assistant(?: response)?|user)\s*:\s*$", body_without_code):
+    if re.search(
+        r"(?im)^\s*(?:\*\*|__)?(?:your prompt|search(?:'s)? response|assistant(?: response)?|gemini|user|timestamp)(?:\*\*|__)?\s*:\s*$",
+        body_without_code,
+    ):
         errors.append(f"{path}: transcript marker remains in article body")
     return errors
 

@@ -120,20 +120,25 @@ def _codex_research(
         f"{json.dumps(brief, ensure_ascii=False, indent=2)}\n\n"
         f"Limit the sources list to at most {max_sources} entries."
     )
-    decision = sanitize_for_model(title)
+    title_decision = sanitize_for_model(title)
+    prompt_decision = sanitize_for_model(prompt)
+    has_hard_secret = any(
+        item.kind in {"private_key", "api_key", "secret_assignment", "ssn", "credit_card"}
+        for item in prompt_decision.findings
+    )
     privacy = (
         PrivacyDecision(
-            text=prompt,
-            findings=decision.findings,
+            text=prompt_decision.text,
+            findings=prompt_decision.findings,
             blocked=False,
-            override_used=decision.override_used,
-            override_reason=decision.override_reason,
+            override_used=prompt_decision.override_used,
+            override_reason=prompt_decision.override_reason,
         )
-        if not decision.blocked
+        if not title_decision.blocked and not has_hard_secret
         else None
     )
     result = provider.complete(
-        prompt,
+        prompt_decision.text,
         schema=RESEARCH_SCHEMA,
         operation="research",
         allow_web_search=True,
